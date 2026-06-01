@@ -1,0 +1,95 @@
+import os
+import tempfile
+import pandas as pd
+import extract_msg
+from pypdf import PdfReader
+
+EMAIL_FOLDER = r"\\sanserver\PFBA Fileserver\Admin Ops\PropertyTax\Out of Texas Hotel\Agent Folder - Night Shift\Varshameena\Email Validation\New folder"
+
+records = []
+
+for file in os.listdir(EMAIL_FOLDER):
+    if not file.lower().endswith(".msg"):
+        continue
+
+    msg_path = os.path.join(EMAIL_FOLDER, file)
+
+    try:
+        msg = extract_msg.Message(msg_path)
+
+        for attachment in msg.attachments:
+
+            if not attachment.longFilename.lower().endswith(".pdf"):
+                continue
+
+            with tempfile.NamedTemporaryFile(
+                suffix=".pdf",
+                delete=False
+            ) as temp_pdf:
+
+                temp_pdf.write(attachment.data)
+                pdf_path = temp_pdf.name
+
+            try:
+                reader = PdfReader(pdf_path)
+                fields = reader.get_fields()
+
+                if not fields:
+                    continue
+
+                row = {
+                    "Email File": file,
+                    "County": fields.get("County", {}).get("/V", ""),
+                    "Petition #": fields.get("Petition", {}).get("/V", ""),
+                    "Parcel ID": fields.get("Parcel ID", {}).get("/V", ""),
+                    "Petitioner Name": fields.get("Petitioner name", {}).get("/V", ""),
+                    "Property Address": fields.get("Property address", {}).get("/V", ""),
+                    "Denied": "Yes" if fields.get("Denied your petition", {}).get("/V") else "",
+                    "Granted": "Yes" if fields.get("Granted your petition", {}).get("/V") else "",
+                    "Granted In Part": "Yes" if fields.get("Granted your petition in part", {}).get("/V") else "",
+                    "Just Value TRIM": fields.get(
+                        "1 value from TRIM notice-Just value required", {}
+                    ).get("/V", ""),
+                    "Just Value After Board": fields.get(
+                        "After Board Action1 Just value required", {}
+                    ).get("/V", ""),
+                    "Assessed Value TRIM": fields.get(
+                        "2 value from TRIM notice-assessed or classified use value", {}
+                    ).get("/V", ""),
+                    "Assessed Value After Board": fields.get(
+                        "After Board Action2 Assessed or classified use value if applicable", {}
+                    ).get("/V", ""),
+                    "Exempt Value TRIM": fields.get(
+                        "3 value from TRIM notice-exempt value", {}
+                    ).get("/V", ""),
+                    "Exempt Value After Board": fields.get(
+                        "After Board Action3 Exempt value enter 0 if none", {}
+                    ).get("/V", ""),
+                    "Taxable Value TRIM": fields.get(
+                        "4 value from TRIM notice-taxable value", {}
+                    ).get("/V", ""),
+                    "Taxable Value After Board": fields.get(
+                        "After Board Action4 Taxable value required", {}
+                    ).get("/V", ""),
+                    "Final Decision": fields.get("final decision", {}).get("/V", ""),
+                    "Chair Name": fields.get("Print name_3", {}).get("/V", ""),
+                    "Decision Date": fields.get("Date of decision", {}).get("/V", ""),
+                    "Clerk Name": fields.get("Print name_4", {}).get("/V", ""),
+                    "Date Mailed": fields.get("Date mailed to parties", {}).get("/V", "")
+                }
+
+                records.append(row)
+
+            finally:
+                os.remove(pdf_path)
+
+    except Exception as e:
+        print(f"Error: {file} -> {e}")
+
+df = pd.DataFrame(records)
+
+output_file = os.path.join(EMAIL_FOLDER, "VAB_DecISIONS.xlsx")
+df.to_excel(output_file, index=False)
+
+print(f"Completed: {len(df)} records exported")
+print(output_file)
